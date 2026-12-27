@@ -2,7 +2,7 @@
 /**
  * Payment Gateways by Shipping for WooCommerce - Core Class
  *
- * @version 1.6.0
+ * @version 1.7.0
  * @since   1.0.0
  *
  * @author WPFactory
@@ -17,7 +17,7 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Core' ) ) :
 	/**
 	 * Alg_WC_PGBSM_Core class.
 	 *
-	 * @version 1.6.0
+	 * @version 1.7.0
 	 * @since   1.0.0
 	 */
 	class Alg_WC_PGBSM_Core {
@@ -33,13 +33,20 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Core' ) ) :
 		public $use_shipping_instance;
 
 		/**
+		 * Messages that were logged in this request.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @var array
+		 */
+		protected $logged = array();
+
+		/**
 		 * Constructor.
 		 *
-		 * @version 1.6.0
+		 * @version 1.7.0
 		 * @since   1.0.0
-		 *
-		 * @todo (v1.5.0) Block-based checkout compatibility!
-		 * @todo (v1.6.0) Check "Local pickup" (https://example.com/wp-admin/admin.php?page=wc-settings&tab=shipping&section=pickup_location).
 		 */
 		public function __construct() {
 			$this->use_shipping_instance = ( 'yes' === get_option( 'alg_wc_pgbsm_use_shipping_instance', 'no' ) );
@@ -62,7 +69,7 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Core' ) ) :
 		/**
 		 * Maybe reset chosen payment method.
 		 *
-		 * @version 1.6.0
+		 * @version 1.7.0
 		 * @since   1.3.0
 		 *
 		 * @todo (dev) Test with https://wpfactory.com/blog/how-to-add-cart-fees-in-woocommerce-with-php/.
@@ -70,7 +77,10 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Core' ) ) :
 		 * @todo (dev) `wc_smart_cod_fee`: `return ( ! in_array( 'cod', array_keys( WC()->payment_gateways->get_available_payment_gateways() ) ) ? 0 : $fee )`?
 		 */
 		public function maybe_reset_chosen_payment_method() {
-			if ( 'yes' !== get_option( 'alg_wc_pgbsm_reset_payment_method_on_totals', 'no' ) ) {
+			if (
+				'yes' !== get_option( 'alg_wc_pgbsm_reset_payment_method_on_totals', 'no' ) ||
+				! WC()->session // No customer, e.g., totals are calculated by a cron job.
+			) {
 				return;
 			}
 
@@ -101,7 +111,7 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Core' ) ) :
 		/**
 		 * Available payment gateways.
 		 *
-		 * @version 1.5.0
+		 * @version 1.7.0
 		 * @since   1.0.0
 		 *
 		 * @param array $available_gateways Array of available payment gateways.
@@ -111,6 +121,7 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Core' ) ) :
 		 * @todo (dev) Optionally `maybe_reset_chosen_payment_method()` right after `unset()`?
 		 */
 		public function available_payment_gateways( $available_gateways ) {
+			$all_gateways = $available_gateways;
 			foreach ( $available_gateways as $key => $gateway ) {
 				$enable_for_methods = get_option(
 					'alg_wc_pgbsm_enable_' . ( $this->use_shipping_instance ? 'instance_' : '' ) . $key,
@@ -120,16 +131,193 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Core' ) ) :
 					! empty( $enable_for_methods ) &&
 					! $this->check_if_enabled_for_methods( $key, $enable_for_methods )
 				) {
+					$this->log_hidden_gateway( $gateway, $enable_for_methods );
 					unset( $available_gateways[ $key ] );
 				}
 			}
-			return $available_gateways;
+
+			/**
+			 * Filters the gateways that are left by the shipping rules.
+			 *
+			 * @since 1.7.0
+			 *
+			 * @param array             $available_gateways Gateways that are left.
+			 * @param array             $all_gateways       Gateways before the shipping rules.
+			 * @param Alg_WC_PGBSM_Core $core               Core object.
+			 */
+			return apply_filters( 'alg_wc_pgbsm_available_payment_gateways', $available_gateways, $all_gateways, $this );
+		}
+
+		/**
+		 * Get the order that is being paid on the "Pay for order" page.
+		 *
+		 * WooCommerce AJAX requests work with the cart, so the order is ignored there.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @return WC_Order|false
+		 */
+		public function get_order_pay_order() {
+			if ( ! is_wc_endpoint_url( 'order-pay' ) ) {
+				return false;
+			}
+			$wc_ajax_action = get_query_var( 'wc-ajax' );
+			if ( $wc_ajax_action && doing_action( 'wc_ajax_' . $wc_ajax_action ) ) {
+				return false;
+			}
+			$order = wc_get_order( absint( get_query_var( 'order-pay' ) ) );
+			return ( is_a( $order, 'WC_Order' ) ? $order : false );
+		}
+
+		/**
+		 * Get the shipping methods that are chosen now: in the order that is being paid, or in the cart.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @return array|null Array of methods, each with "id", "method_id", "instance_id", "title" and "location"; one per package.
+		 *                    Empty array if nothing is chosen yet. Null if no shipping is needed.
+		 */
+		public function get_chosen_methods() {
+			// Order.
+			$order = $this->get_order_pay_order();
+			if ( $order ) {
+				$methods = array();
+				foreach ( $order->get_shipping_methods() as $item ) {
+					$methods[] = array(
+						'id'          => $item->get_method_id() . ':' . $item->get_instance_id(),
+						'method_id'   => $item->get_method_id(),
+						'instance_id' => (string) $item->get_instance_id(),
+						'title'       => $item->get_name(),
+						'location'    => (string) $item->get_meta( 'pickup_location' ),
+					);
+				}
+				return ( ! empty( $methods ) ? $methods : null );
+			}
+
+			// Cart.
+			$needs_shipping = ( WC()->cart && WC()->cart->needs_shipping() );
+			if ( ! apply_filters( 'woocommerce_cart_needs_shipping', $needs_shipping ) || ! WC()->session ) { // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
+				return null;
+			}
+
+			$chosen   = (array) WC()->session->get( 'chosen_shipping_methods', array() );
+			$packages = WC()->shipping()->get_packages();
+
+			// Choices for packages that are not in the cart any more.
+			$chosen_for_packages = array_intersect_key( $chosen, $packages );
+			if ( ! empty( $chosen_for_packages ) ) {
+				$chosen = $chosen_for_packages;
+			}
+
+			$methods = array();
+			foreach ( $chosen as $package_key => $id ) {
+				$id   = (string) $id;
+				$rate = ( isset( $packages[ $package_key ]['rates'][ $id ] ) ? $packages[ $package_key ]['rates'][ $id ] : false );
+				if ( '' === $id ) {
+					$methods[] = array(
+						'id'          => '',
+						'method_id'   => '',
+						'instance_id' => '',
+						'title'       => '',
+						'location'    => '',
+					);
+					continue;
+				}
+				$meta      = ( $rate ? $rate->get_meta_data() : array() );
+				$methods[] = array(
+					'id'          => $id,
+					'method_id'   => ( $rate ? (string) $rate->get_method_id() : $this->get_method_id_from_rate_id( $id ) ),
+					'instance_id' => ( $rate && $rate->get_instance_id() ? (string) $rate->get_instance_id() : $this->get_instance_id_from_rate_id( $id ) ),
+					'title'       => ( $rate ? $rate->get_label() : '' ),
+					'location'    => ( isset( $meta['pickup_location'] ) ? (string) $meta['pickup_location'] : '' ),
+				);
+			}
+			return $methods;
+		}
+
+		/**
+		 * Get method ID from rate ID, e.g., "flat_rate" from "flat_rate:1".
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @param string $rate_id Rate ID.
+		 *
+		 * @return string
+		 */
+		public function get_method_id_from_rate_id( $rate_id ) {
+			$result = '';
+			foreach ( array_keys( WC()->shipping()->get_shipping_methods() ) as $method_id ) {
+				if ( 0 === strpos( $rate_id, (string) $method_id ) && strlen( $method_id ) > strlen( $result ) ) {
+					$result = (string) $method_id;
+				}
+			}
+			return ( '' !== $result ? $result : strtok( $rate_id, ':' ) );
+		}
+
+		/**
+		 * Get instance ID from rate ID, e.g., "1" from "flat_rate:1".
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @param string $rate_id Rate ID.
+		 *
+		 * @return string Empty string if there is no instance ID.
+		 */
+		public function get_instance_id_from_rate_id( $rate_id ) {
+			/**
+			 * Table Rate Shipping for WooCommerce by WebFactory.
+			 *
+			 * @see https://wordpress.org/plugins/woocommerce-easy-table-rate-shipping/
+			 */
+			$parts = ( 0 === strpos( $rate_id, 'jem_table_rate_' ) ? array_slice( explode( '_', $rate_id ), 2 ) : explode( ':', $rate_id ) );
+			return ( isset( $parts[1] ) && is_numeric( $parts[1] ) ? $parts[1] : '' );
+		}
+
+		/**
+		 * Is the chosen shipping method in the list from the settings.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @param array $method One of the methods from `get_chosen_methods()`.
+		 * @param array $list   List from the settings.
+		 *
+		 * @return bool
+		 */
+		public function is_method_in_list( $method, $list ) {
+			$result = false;
+			$list   = array_map( 'strval', (array) $list );
+			if ( '' !== $method['id'] ) {
+				if ( 'pickup_location' === $method['method_id'] ) {
+					// Its number is the number of the location, not of a shipping instance.
+					$result = in_array( 'pickup_location', $list, true );
+				} elseif ( $this->use_shipping_instance ) {
+					$result = ( '' !== $method['instance_id'] && in_array( $method['instance_id'], $list, true ) );
+				} else {
+					$result = ( in_array( $method['method_id'], $list, true ) || in_array( $method['id'], $list, true ) );
+				}
+			}
+
+			/**
+			 * Filters whether the chosen shipping method is in the list from the settings.
+			 *
+			 * @since 1.7.0
+			 *
+			 * @param bool  $result Is in the list.
+			 * @param array $method Chosen shipping method.
+			 * @param array $list   List from the settings.
+			 */
+			return (bool) apply_filters( 'alg_wc_pgbsm_is_method_in_list', $result, $method, $list );
 		}
 
 		/**
 		 * Check if enabled for methods.
 		 *
-		 * @version 1.6.0
+		 * @version 1.7.0
 		 * @since   1.0.0
 		 *
 		 * @param string $gateway_key        The payment gateway key.
@@ -137,10 +325,53 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Core' ) ) :
 		 *
 		 * @see https://woocommerce.github.io/code-reference/classes/WC-Gateway-COD.html#method_is_available
 		 *
-		 * @todo (dev) Do we really need to check all the standard stuff like `WC()->cart->needs_shipping()` etc.?
 		 * @todo (dev) Cache result?
 		 */
 		public function check_if_enabled_for_methods( $gateway_key, $enable_for_methods ) {
+			if ( empty( $enable_for_methods ) ) {
+				return true;
+			}
+			$option = ( $this->get_order_pay_order() ? 'alg_wc_pgbsm_order_pay' : 'alg_wc_pgbsm_improved_matching' );
+			if ( 'yes' === get_option( $option, 'no' ) ) {
+				return $this->check_chosen_methods( $enable_for_methods );
+			}
+			return $this->check_first_chosen_method( $enable_for_methods );
+		}
+
+		/**
+		 * Check all chosen methods: each package must be shipped by a method from the list.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @param array $enable_for_methods The enabled shipping methods for the gateway.
+		 *
+		 * @return bool
+		 */
+		public function check_chosen_methods( $enable_for_methods ) {
+			$methods = $this->get_chosen_methods();
+			if ( null === $methods ) {
+				return true;
+			}
+			foreach ( $methods as $method ) {
+				if ( ! $this->is_method_in_list( $method, $enable_for_methods ) ) {
+					return false;
+				}
+			}
+			return ! empty( $methods );
+		}
+
+		/**
+		 * Check the only chosen method. This is how the rules worked before v1.7.0, stores that were set up then keep it.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @param array $enable_for_methods The enabled shipping methods for the gateway.
+		 *
+		 * @return bool
+		 */
+		protected function check_first_chosen_method( $enable_for_methods ) {
 			$order          = null;
 			$needs_shipping = false;
 
@@ -152,9 +383,9 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Core' ) ) :
 				$order    = wc_get_order( $order_id );
 
 				// Test if order needs shipping.
-				if ( count( $order->get_items() ) > 0 ) {
+				if ( $order ) {
 					foreach ( $order->get_items() as $item ) {
-						$_product = $order->get_product_from_item( $item );
+						$_product = $item->get_product();
 						if ( $_product && $_product->needs_shipping() ) {
 							$needs_shipping = true;
 							break;
@@ -165,77 +396,94 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Core' ) ) :
 
 			$needs_shipping = apply_filters( 'woocommerce_cart_needs_shipping', $needs_shipping ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
 
-			// Check methods.
-			if ( ! empty( $enable_for_methods ) && $needs_shipping ) {
+			if ( ! $needs_shipping ) {
+				return true;
+			}
 
-				// Only apply if all packages are being shipped via chosen methods, or order is virtual.
-				$chosen_shipping_methods_session = WC()->session->get( 'chosen_shipping_methods' );
-
-				if ( isset( $chosen_shipping_methods_session ) ) {
-					$chosen_shipping_methods = array_unique( $chosen_shipping_methods_session );
-				} else {
-					$chosen_shipping_methods = array();
+			// Order.
+			if ( is_object( $order ) ) {
+				$check_method = (string) $order->get_shipping_method();
+			} else {
+				if ( ! WC()->session ) {
+					return true; // No customer, so nothing to check.
 				}
 
-				$check_method = false;
+				// Only apply if all packages are being shipped via chosen methods.
+				$chosen_shipping_methods = array_unique( (array) WC()->session->get( 'chosen_shipping_methods', array() ) );
+				$check_method            = ( 1 === count( $chosen_shipping_methods ) ? (string) reset( $chosen_shipping_methods ) : '' );
+			}
+			if ( '' === $check_method ) {
+				return false;
+			}
 
-				if ( is_object( $order ) ) {
-					if ( $order->shipping_method ) {
-						$check_method = $order->shipping_method;
-					}
-				} elseif ( empty( $chosen_shipping_methods ) || count( $chosen_shipping_methods ) > 1 ) {
-					$check_method = false;
-				} elseif ( 1 === count( $chosen_shipping_methods ) ) {
-					$check_method = $chosen_shipping_methods[0];
-				}
-
-				if ( ! $check_method ) {
-					return false;
-				}
-
-				$found = false;
-
-				// Shipping method instance.
-				if ( $this->use_shipping_instance ) {
-					if ( 'jem_table_rate_' === substr( $check_method, 0, 15 ) ) {
-						/**
-						 * Table Rate Shipping for WooCommerce by WebFactory.
-						 *
-						 * @see https://wordpress.org/plugins/woocommerce-easy-table-rate-shipping/
-						 */
-						$check_method = explode( '_', $check_method );
-						if ( ! isset( $check_method[3] ) || ! is_numeric( $check_method[3] ) ) {
-							return false;
-						} else {
-							$check_method = $check_method[3];
-						}
-					} else {
-						$check_method = explode( ':', $check_method, 2 );
-						if ( ! isset( $check_method[1] ) || ! is_numeric( $check_method[1] ) ) {
-							return false;
-						} else {
-							$check_method = $check_method[1];
-						}
-					}
-				}
-
-				// Final check.
-				foreach ( $enable_for_methods as $method_id ) {
-					if ( $this->use_shipping_instance ) {
-						if ( $check_method === $method_id ) {
-							return true;
-						}
-					} elseif ( strpos( $check_method, $method_id ) === 0 ) {
+			// All pickup locations, or (in Pro) one of them. It could not be selected before v1.7.0 when using shipping instances.
+			if ( 0 === strpos( $check_method, 'pickup_location:' ) ) {
+				foreach ( (array) $this->get_chosen_methods() as $method ) {
+					if ( $check_method === $method['id'] && $this->is_method_in_list( $method, $enable_for_methods ) ) {
 						return true;
 					}
 				}
-
-				if ( ! $found ) {
-					return false;
-				}
 			}
 
-			return true;
+			// Shipping method instance.
+			if ( $this->use_shipping_instance ) {
+				$parts = (
+					0 === strpos( $check_method, 'jem_table_rate_' ) ?
+					array( '', $this->get_instance_id_from_rate_id( $check_method ) ) :
+					explode( ':', $check_method, 2 )
+				);
+				return ( isset( $parts[1] ) && is_numeric( $parts[1] ) && in_array( $parts[1], (array) $enable_for_methods, true ) );
+			}
+
+			// Shipping method.
+			foreach ( (array) $enable_for_methods as $method_id ) {
+				if ( 0 === strpos( $check_method, (string) $method_id ) ) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/**
+		 * Log hidden gateway.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @param WC_Payment_Gateway $gateway Gateway.
+		 * @param array              $list    List from the settings.
+		 * @param bool               $is_hide Is it a "hide for" list.
+		 */
+		public function log_hidden_gateway( $gateway, $list, $is_hide = false ) {
+			if ( 'yes' !== get_option( 'alg_wc_pgbsm_log_hidden', 'no' ) ) {
+				return;
+			}
+
+			$chosen = array();
+			foreach ( (array) $this->get_chosen_methods() as $method ) {
+				if ( '' !== $method['id'] ) {
+					$chosen[] = trim( wp_strip_all_tags( $method['title'] ) . ' (' . $method['id'] . ')' );
+				}
+			}
+			$chosen = ( ! empty( $chosen ) ? implode( ', ', $chosen ) : __( 'nothing yet', 'payment-gateways-by-shipping-for-woocommerce' ) );
+
+			$message = sprintf(
+				(
+					$is_hide ?
+					/* Translators: %1$s: Gateway title, %2$s: List of shipping methods, %3$s: Chosen shipping method. */
+					__( '%1$s was hidden. It is hidden for these shipping methods: %2$s. The customer has chosen: %3$s.', 'payment-gateways-by-shipping-for-woocommerce' ) :
+					/* Translators: %1$s: Gateway title, %2$s: List of shipping methods, %3$s: Chosen shipping method. */
+					__( '%1$s was hidden. It is shown only for these shipping methods: %2$s. The customer has chosen: %3$s.', 'payment-gateways-by-shipping-for-woocommerce' )
+				),
+				wp_strip_all_tags( $gateway->get_title() ) . " ({$gateway->id})",
+				implode( ', ', (array) $list ),
+				$chosen
+			);
+
+			if ( ! in_array( $message, $this->logged, true ) ) {
+				$this->logged[] = $message;
+				wc_get_logger()->info( $message, array( 'source' => 'payment-gateways-by-shipping' ) );
+			}
 		}
 	}
 

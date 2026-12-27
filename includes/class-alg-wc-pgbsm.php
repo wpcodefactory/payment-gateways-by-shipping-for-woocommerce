@@ -2,7 +2,7 @@
 /**
  * Payment Gateways by Shipping for WooCommerce - Main Class
  *
- * @version 1.6.0
+ * @version 1.7.0
  * @since   1.0.0
  *
  * @author WPFactory
@@ -17,7 +17,7 @@ if ( ! class_exists( 'Alg_WC_PGBSM' ) ) :
 	/**
 	 * Alg_WC_PGBSM class.
 	 *
-	 * @version 1.6.0
+	 * @version 1.7.0
 	 * @since   1.0.0
 	 */
 	final class Alg_WC_PGBSM {
@@ -41,6 +41,16 @@ if ( ! class_exists( 'Alg_WC_PGBSM' ) ) :
 		 * @var Alg_WC_PGBSM_Core
 		 */
 		public $core;
+
+		/**
+		 * Settings page.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @var Alg_WC_Settings_PGBSM
+		 */
+		public $settings_page;
 
 		/**
 		 * The single instance of the class.
@@ -110,7 +120,7 @@ if ( ! class_exists( 'Alg_WC_PGBSM' ) ) :
 		/**
 		 * WC declare compatibility.
 		 *
-		 * @version 1.5.0
+		 * @version 1.7.0
 		 * @since   1.5.0
 		 *
 		 * @see https://developer.woocommerce.com/docs/hpos-extension-recipe-book/
@@ -123,11 +133,13 @@ if ( ! class_exists( 'Alg_WC_PGBSM' ) ) :
 					array( ALG_WC_PAYMENT_GATEWAYS_BY_SHIPPING_FILE )
 				);
 				foreach ( $files as $file ) {
-					\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility(
-						'custom_order_tables',
-						$file,
-						true
-					);
+					foreach ( array( 'custom_order_tables', 'cart_checkout_blocks' ) as $feature ) {
+						\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility(
+							$feature,
+							$file,
+							true
+						);
+					}
 				}
 			}
 		}
@@ -216,7 +228,7 @@ if ( ! class_exists( 'Alg_WC_PGBSM' ) ) :
 		/**
 		 * Move WC settings tab to WPFactory menu.
 		 *
-		 * @version 1.5.0
+		 * @version 1.7.0
 		 * @since   1.5.0
 		 */
 		public function move_wc_settings_tab_to_wpfactory_menu() {
@@ -236,8 +248,8 @@ if ( ! class_exists( 'Alg_WC_PGBSM' ) ) :
 					'menu_title'         => __( 'Payment Gateways by Shipping', 'payment-gateways-by-shipping-for-woocommerce' ),
 					'page_title'         => __( 'WooCommerce Payment Gateways by Shipping Method', 'payment-gateways-by-shipping-for-woocommerce' ),
 					'plugin_icon'        => array(
-						'get_url_method'    => 'wporg_plugins_api',
-						'wporg_plugin_slug' => 'payment-gateways-by-shipping-for-woocommerce',
+						'get_url_method' => 'manual',
+						'url'            => $this->plugin_url() . '/assets/images/icon.svg',
 					),
 				)
 			);
@@ -254,18 +266,90 @@ if ( ! class_exists( 'Alg_WC_PGBSM' ) ) :
 		 * @return array Modified WooCommerce settings array.
 		 */
 		public function add_woocommerce_settings_tab( $settings ) {
-			$settings[] = require_once plugin_dir_path( __FILE__ ) . 'settings/class-alg-wc-settings-pgbsm.php';
+			if ( ! isset( $this->settings_page ) ) {
+				$this->settings_page = require_once plugin_dir_path( __FILE__ ) . 'settings/class-alg-wc-settings-pgbsm.php';
+			}
+			$settings[] = $this->settings_page;
 			return $settings;
 		}
 
 		/**
 		 * Version update.
 		 *
-		 * @version 1.1.0
+		 * @version 1.7.0
 		 * @since   1.1.0
 		 */
 		public function version_update() {
+			if ( $this->is_new_install() ) {
+				$this->set_recommended_options();
+			}
 			update_option( 'alg_wc_pgbsm_version', $this->version );
+		}
+
+		/**
+		 * Is new install, i.e., nothing was ever saved by the plugin.
+		 *
+		 * Stores that already use the plugin keep the way their rules work.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @return bool
+		 */
+		public function is_new_install() {
+			global $wpdb;
+			return ! $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$wpdb->prepare(
+					"SELECT option_id FROM {$wpdb->options} WHERE option_name LIKE %s LIMIT 1",
+					$wpdb->esc_like( 'alg_wc_pgbsm_' ) . '%'
+				)
+			);
+		}
+
+		/**
+		 * Set recommended options. For stores that have no rules yet.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 */
+		public function set_recommended_options() {
+			foreach ( array_keys( $this->get_recommended_options() ) as $option ) {
+				update_option( $option, 'yes' );
+			}
+		}
+
+		/**
+		 * Get recommended options with their current values.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @return array
+		 */
+		public function get_recommended_options() {
+			$options = array();
+			foreach ( array( 'alg_wc_pgbsm_order_pay', 'alg_wc_pgbsm_improved_matching' ) as $option ) {
+				$options[ $option ] = get_option( $option, 'no' );
+			}
+			return $options;
+		}
+
+		/**
+		 * Is there any gateway with chosen shipping methods or shipping instances.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @return bool
+		 */
+		public function has_rules() {
+			global $wpdb;
+			return (bool) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$wpdb->prepare(
+					"SELECT option_id FROM {$wpdb->options} WHERE option_name LIKE %s AND option_value NOT IN ( '', 'a:0:{}' ) LIMIT 1",
+					$wpdb->esc_like( 'alg_wc_pgbsm_enable_' ) . '%'
+				)
+			);
 		}
 
 		/**

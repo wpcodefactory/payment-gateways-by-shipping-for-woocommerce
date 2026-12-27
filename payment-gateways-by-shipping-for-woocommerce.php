@@ -3,7 +3,7 @@
  * Plugin Name: Payment Gateways by Shipping for WooCommerce
  * Plugin URI: https://wpfactory.com/item/payment-gateways-by-shipping-for-woocommerce/
  * Description: Set "enable for shipping methods" for WooCommerce payment gateways.
- * Version: 1.6.1
+ * Version: 1.7.0
  * Author: WPFactory
  * Author URI: https://wpfactory.com
  * Requires PHP: 7.4
@@ -51,7 +51,7 @@ if ( 'payment-gateways-by-shipping-for-woocommerce.php' === basename( __FILE__ )
  * @version 1.0.0
  * @since   1.0.0
  */
-defined( 'ALG_WC_PAYMENT_GATEWAYS_BY_SHIPPING_VERSION' ) || define( 'ALG_WC_PAYMENT_GATEWAYS_BY_SHIPPING_VERSION', '1.6.1' );
+defined( 'ALG_WC_PAYMENT_GATEWAYS_BY_SHIPPING_VERSION' ) || define( 'ALG_WC_PAYMENT_GATEWAYS_BY_SHIPPING_VERSION', '1.7.0' );
 
 /**
  * Plugin file.

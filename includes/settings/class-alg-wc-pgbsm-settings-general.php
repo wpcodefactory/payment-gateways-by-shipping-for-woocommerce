@@ -2,7 +2,7 @@
 /**
  * Payment Gateways by Shipping for WooCommerce - General Section Settings
  *
- * @version 1.6.0
+ * @version 1.7.0
  * @since   1.0.0
  *
  * @author WPFactory
@@ -17,7 +17,7 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Settings_General' ) ) :
 	/**
 	 * Alg_WC_PGBSM_Settings_General class.
 	 *
-	 * @version 1.6.0
+	 * @version 1.7.0
 	 * @since   1.0.0
 	 */
 	class Alg_WC_PGBSM_Settings_General extends Alg_WC_PGBSM_Settings_Section {
@@ -83,15 +83,75 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Settings_General' ) ) :
 		}
 
 		/**
+		 * Get title of the pickup locations, i.e., "Local pickup" of the Checkout block.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @return string
+		 */
+		public function get_pickup_location_title() {
+			return __( 'Local pickup: pickup locations (Checkout block)', 'payment-gateways-by-shipping-for-woocommerce' );
+		}
+
+		/**
+		 * Are the pickup locations of the Checkout block enabled.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @return bool
+		 */
+		public function is_pickup_location_enabled() {
+			$settings = (array) get_option( 'woocommerce_pickup_location_settings', array() );
+			return ( isset( $settings['enabled'] ) && wc_string_to_bool( $settings['enabled'] ) );
+		}
+
+		/**
+		 * Get gateway notes: what the merchant should know about the gateway.
+		 *
+		 * @version 1.7.0
+		 * @since   1.7.0
+		 *
+		 * @param WC_Payment_Gateway $gateway Gateway.
+		 *
+		 * @return string
+		 */
+		public function get_gateway_notes( $gateway ) {
+			$notes = array();
+			if ( 'yes' !== $gateway->enabled ) {
+				$notes[] = '<span class="alg-wc-pgbsm-note">' .
+					esc_html__( 'This gateway is switched off in WooCommerce.', 'payment-gateways-by-shipping-for-woocommerce' ) .
+				'</span>';
+			}
+			if ( ! empty( $gateway->settings['enable_for_methods'] ) ) {
+				$notes[] = '<span class="alg-wc-pgbsm-note alg-wc-pgbsm-warning">' .
+					sprintf(
+						/* Translators: %s: Link to the gateway settings. */
+						esc_html__( '"Enable for shipping methods" is also set in the %s. Customers see the gateway only when both settings allow it.', 'payment-gateways-by-shipping-for-woocommerce' ),
+						'<a href="' . esc_url( admin_url( 'admin.php?page=wc-settings&tab=checkout&section=' . $gateway->id ) ) . '">' .
+							esc_html__( 'WooCommerce settings of this gateway', 'payment-gateways-by-shipping-for-woocommerce' ) .
+						'</a>'
+					) .
+				'</span>';
+			}
+			return implode( '', $notes );
+		}
+
+		/**
 		 * Get shipping methods.
 		 *
-		 * @version 1.0.0
+		 * @version 1.7.0
 		 * @since   1.0.0
 		 */
 		public function get_shipping_methods() {
 			$shipping_methods = array();
 			foreach ( WC()->shipping()->load_shipping_methods() as $method ) {
 				$shipping_methods[ $method->id ] = $method->get_method_title();
+			}
+			if ( isset( $shipping_methods['pickup_location'] ) ) {
+				// WooCommerce calls it "Local pickup" too.
+				$shipping_methods['pickup_location'] = $this->get_pickup_location_title();
 			}
 			return $shipping_methods;
 		}
@@ -121,7 +181,7 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Settings_General' ) ) :
 		/**
 		 * Get shipping methods instances.
 		 *
-		 * @version 1.0.0
+		 * @version 1.7.0
 		 * @since   1.0.0
 		 *
 		 * @param bool $full_data Whether to return full data for each shipping method instance. Default false.
@@ -147,13 +207,16 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Settings_General' ) ) :
 					}
 				}
 			}
+			if ( ! $full_data && $this->is_pickup_location_enabled() ) {
+				$shipping_methods['pickup_location'] = $this->get_pickup_location_title();
+			}
 			return $shipping_methods;
 		}
 
 		/**
 		 * Get settings.
 		 *
-		 * @version 1.6.0
+		 * @version 1.7.0
 		 * @since   1.0.0
 		 *
 		 * @todo (feature) Per shipping zone?
@@ -185,8 +248,8 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Settings_General' ) ) :
 					'title'    => __( 'Use shipping instances', 'payment-gateways-by-shipping-for-woocommerce' ),
 					'desc'     => __( 'Enable', 'payment-gateways-by-shipping-for-woocommerce' ),
 					'desc_tip' => (
-						__( 'Enable this if you want to use shipping methods instances (with shipping zones) instead of shipping methods.', 'payment-gateways-by-shipping-for-woocommerce' ) . ' ' .
-						__( 'Save changes after enabling this option.', 'payment-gateways-by-shipping-for-woocommerce' )
+						__( 'Enable this to choose by shipping zone, for example "USA: Courier" and "Germany: Courier" separately. When disabled, "Flat rate" means every flat rate in every zone.', 'payment-gateways-by-shipping-for-woocommerce' ) . ' ' .
+						__( 'Save changes after switching: the lists below are loaded again. The choices of both lists are kept.', 'payment-gateways-by-shipping-for-woocommerce' )
 					),
 					'type'     => 'checkbox',
 					'id'       => 'alg_wc_pgbsm_use_shipping_instance',
@@ -204,7 +267,7 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Settings_General' ) ) :
 					array(
 						'title' => __( 'Payment Gateways', 'payment-gateways-by-shipping-for-woocommerce' ),
 						'type'  => 'title',
-						'desc'  => __( 'If payment gateway is only available for certain methods, set it up here. Leave blank to enable for all methods.', 'payment-gateways-by-shipping-for-woocommerce' ),
+						'desc'  => __( 'Choose the shipping methods each gateway is shown for. For example, "Cash on delivery" only for "Local pickup". Leave blank to show the gateway for all methods.', 'payment-gateways-by-shipping-for-woocommerce' ),
 						'id'    => 'alg_wc_pgbsm_options',
 					),
 				)
@@ -217,7 +280,7 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Settings_General' ) ) :
 					array(
 						array(
 							'title'             => $gateway->title,
-							'desc'              => $this->get_select_all_buttons(),
+							'desc'              => $this->get_select_all_buttons() . $this->get_gateway_notes( $gateway ),
 							'desc_tip'          => __( 'Enable for shipping methods', 'payment-gateways-by-shipping-for-woocommerce' ),
 							'id'                => ( $use_shipping_instance ? 'alg_wc_pgbsm_enable_instance_' . $key : 'alg_wc_pgbsm_enable_' . $key ),
 							'default'           => '',
@@ -258,14 +321,61 @@ if ( ! class_exists( 'Alg_WC_PGBSM_Settings_General' ) ) :
 					'type'     => 'checkbox',
 				),
 				array(
+					'title'    => __( 'Payment links', 'payment-gateways-by-shipping-for-woocommerce' ),
+					'desc'     => __( 'Enable', 'payment-gateways-by-shipping-for-woocommerce' ),
+					'desc_tip' => __( 'On the "Pay for order" page, check the shipping method of the order instead of the cart. When disabled, gateways with rules are usually missing there.', 'payment-gateways-by-shipping-for-woocommerce' ),
+					'id'       => 'alg_wc_pgbsm_order_pay',
+					'default'  => 'no',
+					'type'     => 'checkbox',
+				),
+				array(
+					'title'    => __( 'Improved matching', 'payment-gateways-by-shipping-for-woocommerce' ),
+					'desc'     => __( 'Enable', 'payment-gateways-by-shipping-for-woocommerce' ),
+					'desc_tip' => (
+						__( 'For orders shipped in several packages, show a gateway when all chosen shipping methods are allowed.', 'payment-gateways-by-shipping-for-woocommerce' ) . ' ' .
+						__( 'It also never mixes up pickup locations, or shipping methods with similar names.', 'payment-gateways-by-shipping-for-woocommerce' )
+					),
+					'id'       => 'alg_wc_pgbsm_improved_matching',
+					'default'  => 'no',
+					'type'     => 'checkbox',
+				),
+				array(
+					'title'    => __( 'Log hidden gateways', 'payment-gateways-by-shipping-for-woocommerce' ),
+					'desc'     => __( 'Enable', 'payment-gateways-by-shipping-for-woocommerce' ),
+					'desc_tip' => sprintf(
+						/* Translators: %s: Link to the logs. */
+						__( 'Find out why a gateway is missing: writes the gateway, its rule and the chosen shipping method to %s.', 'payment-gateways-by-shipping-for-woocommerce' ),
+						'<a href="' . esc_url( admin_url( 'admin.php?page=wc-status&tab=logs' ) ) . '">' . __( 'WooCommerce > Status > Logs', 'payment-gateways-by-shipping-for-woocommerce' ) . '</a>'
+					),
+					'id'       => 'alg_wc_pgbsm_log_hidden',
+					'default'  => 'no',
+					'type'     => 'checkbox',
+				),
+				array(
 					'type' => 'sectionend',
 					'id'   => 'alg_wc_pgbsm_advanced_options',
 				),
 			);
 
-			return array_merge(
-				$general_settings,
-				$advanced_settings
+			/**
+			 * Filters the settings of the "General" section.
+			 *
+			 * @since 1.7.0
+			 *
+			 * @param array                         $settings              Settings.
+			 * @param array                         $shipping_methods      Shipping methods (or instances) to choose from.
+			 * @param bool                          $use_shipping_instance Are shipping instances used.
+			 * @param Alg_WC_PGBSM_Settings_General $section               Settings section.
+			 */
+			return apply_filters(
+				'alg_wc_pgbsm_settings_general',
+				array_merge(
+					$general_settings,
+					$advanced_settings
+				),
+				$shipping_methods,
+				$use_shipping_instance,
+				$this
 			);
 		}
 	}

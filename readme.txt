@@ -2,9 +2,9 @@
 Contributors: wpcodefactory, anbinder, karzin, omardabbas
 Tags: woocommerce, payment gateways, payment gateway, shipping, ecommerce
 Requires at least: 4.4
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.6.1
+Stable tag: 1.7.0
 License: GNU General Public License v3.0
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
 
@@ -26,6 +26,7 @@ You can set shipping methods for any payment gateway (including custom gateways)
 ### ℹ More ###
 
 * The plugin is **"High-Performance Order Storage (HPOS)"** compatible.
+* The plugin works with the classic checkout and the Checkout block.
 
 == Installation ==
 
@@ -33,7 +34,47 @@ You can set shipping methods for any payment gateway (including custom gateways)
 2. Activate the plugin through the "Plugins" menu in WordPress.
 3. Start by visiting plugin settings at "WooCommerce > Settings > Payment Gateways by Shipping".
 
+== Frequently Asked Questions ==
+
+= Does it work with the Checkout block? =
+
+Yes, and with the classic checkout.
+
+= WooCommerce already has "Enable for shipping methods". Why do I need this? =
+
+WooCommerce has it for bank transfer, check and cash on delivery. This plugin has it for every gateway, on one page.
+
+= Does it work when a customer pays for an order I created? =
+
+Yes, enable "Payment links", so that the shipping method of that order is checked.
+
+= Can it hide Apple Pay, Google Pay or PayPal buttons? =
+
+Not always. Those buttons are added by the gateway plugin, outside of the list of payment gateways. Turn them off in that plugin.
+
+= Why is a gateway missing? =
+
+Enable "Log hidden gateways", open the checkout, then see "WooCommerce > Status > Logs".
+
 == Changelog ==
+
+= 1.7.0 - 27/12/2026 =
+* Fix - Fatal error without a customer session fixed.
+* Fix - "Order properties should not be accessed directly" notice fixed.
+* Fix - Gateways are no longer hidden when the chosen shipping method is stored under another key.
+* Feature - "Payment links" option added: check the shipping method of the order on the "Pay for order" page (disabled by default for existing stores).
+* Feature - "Improved matching" option added: several packages, pickup locations and methods with similar names (disabled by default for existing stores).
+* Feature - "Log hidden gateways" option added.
+* Feature - Pickup locations of the Checkout block can be chosen when shipping instances are used.
+* Feature - Pro - "Hide for Shipping Methods" added.
+* Feature - Pro - Rules for single pickup locations added.
+* Feature - Pro - "Fallback gateway" and "Message" options added for when no gateway is left.
+* Dev - Admin settings restyled. All settings are in the same place.
+* Dev - Admin settings - Notes added for gateways that are switched off or also limited in the WooCommerce settings.
+* Dev - Cart and Checkout blocks compatibility declared.
+* Dev - WPFactory Cross-Selling - Library updated (to v1.2.4).
+* Dev - WPFactory Key Manager - Library updated (to v1.1.2).
+* Tested up to: 7.2.
 
 = 1.6.1 - 23/11/2026 =
 * Dev - WPFactory Admin Menu - Library updated (to v1.1.4).
